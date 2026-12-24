@@ -72,25 +72,39 @@ defmodule VCF.Source do
     chunk_bytes = Keyword.get(options, :chunk_bytes, 65_536)
 
     Stream.resource(
-      fn -> File.open!(path, [:read, :raw, :binary]) end,
+      fn -> File.open(path, [:read, :raw, :binary]) end,
       &read_chunk(&1, chunk_bytes, path),
-      &File.close/1
+      &close_path/1
     )
   end
 
   defp chunks(%__MODULE__{kind: :device, value: device, options: options}) do
-    IO.binstream(device, Keyword.get(options, :chunk_bytes, 65_536))
+    chunk_bytes = Keyword.get(options, :chunk_bytes, 65_536)
+
+    Stream.resource(fn -> {:ok, device} end, &read_chunk(&1, chunk_bytes, device), fn _ -> :ok end)
   end
 
   defp chunks(%__MODULE__{kind: :enumerable, value: enumerable}), do: enumerable
 
-  defp read_chunk(device, chunk_bytes, path) do
-    case :file.read(device, chunk_bytes) do
-      {:ok, data} -> {[data], device}
-      :eof -> {:halt, device}
-      {:error, reason} -> raise File.Error, reason: reason, action: "stream data from", path: path
+  defp read_chunk(:failed, _chunk_bytes, _value), do: {:halt, :failed}
+  defp read_chunk({:error, reason}, _chunk_bytes, value), do: read_error(value, reason)
+
+  defp read_chunk({:ok, device}, chunk_bytes, value) do
+    case IO.binread(device, chunk_bytes) do
+      data when is_binary(data) -> {[data], {:ok, device}}
+      :eof -> {:halt, {:ok, device}}
+      {:error, reason} -> read_error(value, reason)
     end
   end
+
+  # Tagged privately so a caller's enumerable cannot pass itself off as a source failure.
+  defp read_error(value, reason) do
+    {:error, error} = source_error(value, reason)
+    {[{:vcf_source_error, error}], :failed}
+  end
+
+  defp close_path({:ok, device}), do: File.close(device)
+  defp close_path(_failed), do: :ok
 
   defp new(kind, value, options, reusable?) do
     %__MODULE__{

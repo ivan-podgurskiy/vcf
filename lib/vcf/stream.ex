@@ -141,13 +141,20 @@ defmodule VCF.Stream do
   defp record_enumerable(source, continuation, header_line_count, header, mode) do
     lines =
       if source.reusable? do
-        source |> Source.lines() |> Elixir.Stream.drop(header_line_count)
+        # Only lines are skipped: a source that fails on reopen must still report it.
+        source
+        |> Source.lines()
+        |> Elixir.Stream.with_index(1)
+        |> Elixir.Stream.reject(fn {item, number} ->
+          match?({:ok, _line}, item) and number <= header_line_count
+        end)
       else
-        continuation_enumerable(continuation)
+        continuation
+        |> continuation_enumerable()
+        |> Elixir.Stream.with_index(header_line_count + 1)
       end
 
     lines
-    |> Elixir.Stream.with_index(header_line_count + 1)
     |> Elixir.Stream.transform(false, fn
       _item, true ->
         {:halt, true}

@@ -35,11 +35,12 @@ defmodule VCF.Writer do
   @spec encode(Header.t(), Enumerable.t(), keyword()) ::
           {:ok, binary()} | {:error, Error.t() | [Error.t()]}
   def encode(%Header{} = header, records, options) do
-    records = Enum.to_list(records)
-
-    with :ok <- validate(header, records, options),
+    with :ok <- check_header(header),
+         {:ok, records} <- check_records(records, header.version),
+         :ok <- validate(header, records, options),
+         {:ok, header_lines} <- encode_header(header),
          {:ok, record_lines} <- encode_records(records, header.version) do
-      {:ok, IO.iodata_to_binary([encode_header(header), record_lines])}
+      {:ok, IO.iodata_to_binary([header_lines, record_lines])}
     end
   end
 
@@ -61,11 +62,13 @@ defmodule VCF.Writer do
   end
 
   defp write_records(destination, header, records, options) do
-    with :ok <- validate_header_for_write(header, options),
+    with :ok <- check_header(header),
+         :ok <- validate_header_for_write(header, options),
+         {:ok, header_lines} <- encode_header(header),
          {:ok, sink} <- open_sink(destination, options) do
       result =
         try do
-          with :ok <- sink_write(sink, encode_header(header)),
+          with :ok <- sink_write(sink, header_lines),
                :ok <- write_record_enumerable(sink, header, records, options) do
             finish_sink(sink)
           end
@@ -98,6 +101,7 @@ defmodule VCF.Writer do
   defp write_record_enumerable(sink, header, records, options) do
     Enum.reduce_while(records, :ok, fn item, :ok ->
       with {:ok, record} <- normalize_record(item),
+           :ok <- check_record(record, header.version),
            :ok <- validate_record_for_write(record, header, options),
            {:ok, encoded} <- encode_record(record, header.version),
            :ok <- sink_write(sink, encoded) do
@@ -137,12 +141,139 @@ defmodule VCF.Writer do
     end
   end
 
-  defp encode_header(%Header{} = header) do
-    metadata =
-      header.metadata
-      |> Enum.reject(&(&1.key == "fileformat"))
-      |> Enum.map(&encode_metadata/1)
+  # These checks run even with `validate: false`: they keep a value from
+  # becoming an extra column or line, and keep malformed structs from raising.
+  defp check_header(%Header{version: version, metadata: metadata, samples: samples}) do
+    cond do
+      not match?(%Version{}, version) -> shape_error(:version, version)
+      not list_of?(metadata, &match?(%Metadata{}, &1)) -> shape_error(:metadata, metadata)
+      not list_of?(samples, &text?(&1, ["\t"])) -> text_error(:samples, samples)
+      true -> :ok
+    end
+  end
 
+  defp check_records(records, version) do
+    Enum.reduce_while(records, {:ok, []}, fn item, {:ok, checked} ->
+      with {:ok, record} <- normalize_record(item),
+           :ok <- check_record(record, version) do
+        {:cont, {:ok, [record | checked]}}
+      else
+        error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, checked} -> {:ok, Enum.reverse(checked)}
+      error -> error
+    end
+  end
+
+  defp check_record(%Record{} = record, version) do
+    cond do
+      not text?(record.chrom, ["\t"]) -> text_error(:chrom, record.chrom)
+      not is_integer(record.pos) -> shape_error(:pos, record.pos)
+      not text?(record.ref, ["\t"]) -> text_error(:ref, record.ref)
+      not list_of?(record.ids, &text?(&1, ["\t", ";"])) -> text_error(:id, record.ids)
+      not list_of?(record.alt, &text?(&1, ["\t", ","])) -> text_error(:alt, record.alt)
+      not filter?(record.filter) -> text_error(:filter, record.filter)
+      not list_of?(record.info, &field?/1) -> shape_error(:info, record.info)
+      not list_of?(record.format, &text?(&1, ["\t", ":"])) -> text_error(:format, record.format)
+      not list_of?(record.samples, &sample?/1) -> shape_error(:samples, record.samples)
+      true -> check_values(record, version)
+    end
+  end
+
+  # 4.3+ percent-encodes delimiters; 4.1 and 4.2 have no way to write them.
+  defp check_values(_record, %Version{minor: minor}) when minor >= 3, do: :ok
+
+  defp check_values(record, _version) do
+    cond do
+      not Enum.all?(record.info, &plain?(&1.value, ["\t", ";"])) ->
+        text_error(:info, record.info)
+
+      not Enum.all?(record.samples, fn sample ->
+        Enum.all?(sample.values, &plain?(&1.value, ["\t", ":"]))
+      end) ->
+        text_error(:samples, record.samples)
+
+      true ->
+        :ok
+    end
+  end
+
+  defp filter?(filter) when filter in [:pass, nil], do: true
+  defp filter?(filters), do: list_of?(filters, &text?(&1, ["\t", ";"]))
+
+  defp field?(%Field{key: key}), do: text?(key, ["\t", ";", "="])
+  defp field?(_field), do: false
+
+  defp sample?(%Sample{values: values}), do: list_of?(values, &match?(%Field{}, &1))
+  defp sample?(_sample), do: false
+
+  defp list_of?(values, check), do: is_list(values) and Enum.all?(values, check)
+
+  defp text?(value, forbidden),
+    do: is_binary(value) and not String.contains?(value, ["\r", "\n" | forbidden])
+
+  defp plain?(value, forbidden) when is_binary(value), do: text?(value, forbidden)
+
+  defp plain?(values, forbidden) when is_list(values),
+    do: Enum.all?(values, &plain?(&1, forbidden))
+
+  defp plain?(_value, _forbidden), do: true
+
+  defp text_error(field, value), do: encoding_error(field, value, :invalid_text)
+  defp shape_error(field, value), do: encoding_error(field, value, :invalid_shape)
+
+  defp encoding_error(field, value, reason),
+    do: {:error, %Error{kind: :encoding_error, field: field, value: value, reason: reason}}
+
+  defp encode_header(%Header{} = header) do
+    with {:ok, metadata} <- encode_metadata_lines(header.metadata) do
+      {:ok, encode_header(header, metadata)}
+    end
+  end
+
+  defp encode_metadata_lines(entries) do
+    entries
+    |> Enum.reject(&(&1.key == "fileformat"))
+    |> Enum.reduce_while({:ok, []}, fn entry, {:ok, lines} ->
+      case encode_metadata_line(entry) do
+        {:ok, line} -> {:cont, {:ok, [lines, line]}}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp encode_metadata_line(entry) do
+    with true <- metadata?(entry) || shape_error(:metadata, entry),
+         line = IO.iodata_to_binary(encode_metadata(entry)),
+         true <-
+           text?(binary_part(line, 0, byte_size(line) - 1), []) || text_error(:metadata, entry) do
+      {:ok, line}
+    end
+  end
+
+  defp metadata?(%Metadata{key: key, value: %FieldDefinition{} = definition}) do
+    is_binary(key) and is_binary(definition.id) and is_binary(definition.description) and
+      (is_integer(definition.number) or
+         definition.number in [:a, :r, :g, :p, :la, :lr, :lg, :m, :variable]) and
+      definition.type in [:integer, :float, :flag, :character, :string] and
+      attributes?(definition.attributes)
+  end
+
+  defp metadata?(%Metadata{key: key, value: value}) when is_list(value),
+    do: is_binary(key) and attributes?(value)
+
+  defp metadata?(%Metadata{key: key, value: value}), do: is_binary(key) and is_binary(value)
+
+  defp attributes?(attributes) do
+    list_of?(attributes, fn
+      {key, value} -> is_binary(key) and is_binary(value)
+      _other -> false
+    end)
+  end
+
+  defp encode_header(%Header{} = header, metadata) do
     columns =
       if header.samples == [] do
         @fixed_columns
@@ -211,14 +342,15 @@ defmodule VCF.Writer do
 
   defp encode_record(%Record{} = record, version) do
     with {:ok, samples} <- encode_samples(record, version),
-         {:ok, info} <- encode_info(record.info, version) do
+         {:ok, info} <- encode_info(record.info, version),
+         {:ok, qual} <- encode_value(record.qual, version) do
       fixed = [
         record.chrom,
         Integer.to_string(record.pos),
         encode_list_or_missing(record.ids, ";"),
         record.ref,
         encode_list_or_missing(record.alt, ","),
-        encode_qual(record.qual, version),
+        qual,
         encode_filter(record.filter),
         info
       ]
@@ -282,11 +414,6 @@ defmodule VCF.Writer do
     end
   end
 
-  defp encode_value!(value, version) do
-    {:ok, encoded} = encode_value(value, version)
-    encoded
-  end
-
   defp encode_value(nil, _version), do: {:ok, "."}
   defp encode_value(:nan, _version), do: {:ok, "NaN"}
   defp encode_value(:positive_infinity, _version), do: {:ok, "Inf"}
@@ -320,9 +447,6 @@ defmodule VCF.Writer do
 
   defp encode_list_or_missing([], _separator), do: "."
   defp encode_list_or_missing(values, separator), do: Enum.join(values, separator)
-
-  defp encode_qual(nil, _version), do: "."
-  defp encode_qual(value, version), do: encode_value!(value, version)
 
   defp percent_encode(<<>>, encoded), do: encoded
 

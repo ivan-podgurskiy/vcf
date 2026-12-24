@@ -109,8 +109,11 @@ defmodule VCF.PublicAPIEdgeTest do
     end
 
     {:ok, source} = VCF.Source.open(path)
-    source = %{source | options: [chunk_bytes: -1]}
-    assert_raise File.Error, fn -> Enum.to_list(VCF.Source.lines(source)) end
+    File.rm!(path)
+    File.mkdir!(path)
+    on_exit(fn -> File.rmdir(path) end)
+
+    assert [{:error, %Error{kind: :source_error}}] = Enum.to_list(VCF.Source.lines(source))
   end
 
   test "formats sparse diagnostics and rejects malformed genotypes and alternates" do

@@ -41,6 +41,9 @@ defmodule VCF.Compression do
 
   defp decode_chunk(_chunk, %{failed: true} = state), do: {[], state}
 
+  defp decode_chunk({:vcf_source_error, error}, state),
+    do: {[{:error, error}], %{state | failed: true}}
+
   defp decode_chunk(:vcf_compression_eof, state) do
     finish_decoder(state)
   end
