@@ -53,7 +53,7 @@ defmodule VCF.PublicAPIEdgeTest do
 
   test "bang encode and write forms raise for list and scalar errors" do
     document = VCF.parse!(@valid)
-    invalid_record = %{hd(document.records) | pos: 0}
+    invalid_record = %{hd(document.records) | pos: -1}
     invalid_document = %{document | records: [invalid_record]}
 
     assert_raise VCF.ParseError, fn -> VCF.encode!(invalid_document) end
@@ -97,7 +97,19 @@ defmodule VCF.PublicAPIEdgeTest do
     path = Path.join(System.tmp_dir!(), "vcf-invalid-chunk-#{System.unique_integer([:positive])}")
     File.write!(path, @valid)
     on_exit(fn -> File.rm(path) end)
-    assert {:ok, source} = VCF.Source.open(path, chunk_bytes: -1)
+
+    for invalid <- [-1, 0, :all] do
+      assert {:error, %Error{kind: :invalid_option, key: "chunk_bytes", value: ^invalid}} =
+               VCF.read(path, chunk_bytes: invalid)
+    end
+
+    for not_a_device <- [nil, true, false] do
+      assert {:error, %Error{kind: :source_error, reason: :unsupported_source}} =
+               VCF.read(not_a_device)
+    end
+
+    {:ok, source} = VCF.Source.open(path)
+    source = %{source | options: [chunk_bytes: -1]}
     assert_raise File.Error, fn -> Enum.to_list(VCF.Source.lines(source)) end
   end
 
@@ -156,7 +168,7 @@ defmodule VCF.PublicAPIEdgeTest do
              VCF.write(device(), %Document{header: invalid_header, records: []})
 
     failed_path = directory_destination <> ".vcf"
-    invalid = %{record | pos: 0}
+    invalid = %{record | pos: -1}
     refute File.exists?(failed_path)
 
     assert {:error, [_error]} =

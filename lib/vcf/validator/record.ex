@@ -32,7 +32,7 @@ defmodule VCF.Validator.Record do
       :invalid_contig_name
     )
     |> add_unless(
-      is_integer(record.pos) and record.pos > 0,
+      is_integer(record.pos) and record.pos >= 0,
       record,
       :pos,
       nil,
@@ -218,7 +218,9 @@ defmodule VCF.Validator.Record do
   defp gt_first?(keys), do: "GT" not in keys or List.first(keys) == "GT"
 
   defp valid_contig_name?(chrom, profile) do
-    profile.minor() < 3 or chrom == "" or Regex.match?(~r/^[^\s:;,=]+$/u, chrom)
+    # CHROM may also be an angle-bracketed ID pointing into an assembly file.
+    profile.minor() < 3 or chrom == "" or
+      Common.contig_name?(Regex.replace(~r/\A<(.*)>\z/s, chrom, "\\1"))
   end
 
   defp valid_qual?(nil), do: true

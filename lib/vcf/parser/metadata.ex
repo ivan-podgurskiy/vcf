@@ -98,6 +98,7 @@ defmodule VCF.Parser.Metadata do
     {:ok, nil, [warning]}
   end
 
+  # Delimiters are ASCII, so scanning bytes is UTF-8 safe and cannot crash on invalid text.
   defp split_attributes(body), do: split_attributes(body, "", [], false, false)
 
   defp split_attributes(<<>>, current, parts, false, false) when current != "" do
@@ -107,8 +108,8 @@ defmodule VCF.Parser.Metadata do
   defp split_attributes(<<>>, _current, _parts, true, _escaped), do: {:error, :unterminated_quote}
   defp split_attributes(<<>>, _current, _parts, _quoted, _escaped), do: {:error, :empty_structure}
 
-  defp split_attributes(<<character::utf8, rest::binary>>, current, parts, quoted, true) do
-    split_attributes(rest, current <> <<character::utf8>>, parts, quoted, false)
+  defp split_attributes(<<character, rest::binary>>, current, parts, quoted, true) do
+    split_attributes(rest, current <> <<character>>, parts, quoted, false)
   end
 
   defp split_attributes(<<?\\, rest::binary>>, current, parts, true, false) do
@@ -124,8 +125,8 @@ defmodule VCF.Parser.Metadata do
     split_attributes(rest, "", [current | parts], false, false)
   end
 
-  defp split_attributes(<<character::utf8, rest::binary>>, current, parts, quoted, false) do
-    split_attributes(rest, current <> <<character::utf8>>, parts, quoted, false)
+  defp split_attributes(<<character, rest::binary>>, current, parts, quoted, false) do
+    split_attributes(rest, current <> <<character>>, parts, quoted, false)
   end
 
   defp parse_attributes(parts) do
@@ -160,12 +161,12 @@ defmodule VCF.Parser.Metadata do
 
   defp unescape(<<>>, result), do: result
 
-  defp unescape(<<?\\, character::utf8, rest::binary>>, result) when character in [?\\, ?\"] do
-    unescape(rest, result <> <<character::utf8>>)
+  defp unescape(<<?\\, character, rest::binary>>, result) when character in [?\\, ?\"] do
+    unescape(rest, result <> <<character>>)
   end
 
-  defp unescape(<<character::utf8, rest::binary>>, result) do
-    unescape(rest, result <> <<character::utf8>>)
+  defp unescape(<<character, rest::binary>>, result) do
+    unescape(rest, result <> <<character>>)
   end
 
   defp metadata_error(raw, line, key, reason) do

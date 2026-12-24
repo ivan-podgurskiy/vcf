@@ -67,7 +67,7 @@ defmodule VCF.WriterTest do
 
   test "refuses invalid programmatic data by default" do
     document = document()
-    invalid = %{hd(document.records) | pos: 0}
+    invalid = %{hd(document.records) | pos: -1}
 
     assert {:error, [%VCF.Error{field: :pos, reason: :must_be_positive}]} =
              VCF.encode(%{document | records: [invalid]})

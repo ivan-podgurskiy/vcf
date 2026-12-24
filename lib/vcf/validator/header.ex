@@ -5,6 +5,7 @@ defmodule VCF.Validator.Header do
   alias VCF.FieldDefinition
   alias VCF.Header
   alias VCF.Metadata
+  alias VCF.Spec.Common
 
   @id_pattern ~r/^[A-Za-z_][0-9A-Za-z_.]*$/
 
@@ -38,7 +39,7 @@ defmodule VCF.Validator.Header do
         :duplicate_definition
       )
       |> append_if(
-        not valid_id?(definition.id, profile.minor()),
+        not valid_id?(scope, definition.id, profile.minor()),
         entry,
         scope,
         definition,
@@ -104,7 +105,7 @@ defmodule VCF.Validator.Header do
             :duplicate_definition
           )
           |> append_structured_if(
-            profile.minor() >= 3 and not Regex.match?(@id_pattern, id),
+            profile.minor() >= 3 and not valid_structured_id?(key, id),
             entry,
             id,
             :invalid_id
@@ -119,8 +120,14 @@ defmodule VCF.Validator.Header do
 
   defp validate_metadata(_entry, _profile, seen), do: {[], seen}
 
-  defp valid_id?(id, minor) when minor >= 3, do: Regex.match?(@id_pattern, id)
-  defp valid_id?(id, _minor), do: is_binary(id) and id != ""
+  defp valid_id?(_scope, id, minor) when minor < 3, do: is_binary(id) and id != ""
+  defp valid_id?(:info, "1000G", _minor), do: true
+  defp valid_id?(_scope, id, _minor), do: Regex.match?(@id_pattern, id)
+
+  defp valid_structured_id?("contig", id), do: Common.contig_name?(id)
+  defp valid_structured_id?("ALT", id), do: not Regex.match?(~r/[\s,<>]/, id)
+  defp valid_structured_id?("FILTER", id), do: id != "0" and not Regex.match?(~r/[\s;]/, id)
+  defp valid_structured_id?("META", id), do: Regex.match?(@id_pattern, id)
 
   defp append_if(errors, true, entry, scope, definition, reason) do
     errors ++
