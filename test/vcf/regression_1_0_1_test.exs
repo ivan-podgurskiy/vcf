@@ -116,7 +116,7 @@ defmodule VCF.Regression101Test do
         :zlib.gzip(@first) <> :zlib.gzip(@second) <> :zlib.gzip("chr3\t30\t.\tA\tC\t.\t.\t.\n")
 
       for split <- 0..byte_size(gzip) do
-        <<head::binary-size(split), tail::binary>> = gzip
+        {head, tail} = :erlang.split_binary(gzip, split)
         chunks = Enum.reject([head, tail], &(&1 == ""))
 
         assert {:ok, document} = VCF.read(chunks)

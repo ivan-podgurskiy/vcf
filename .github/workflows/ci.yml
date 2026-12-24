@@ -18,7 +18,8 @@ jobs:
       matrix:
         include:
           - platform: Ubuntu
-            os: ubuntu-latest
+            # OTP 25 has no build for the ubuntu-latest image (26.04).
+            os: ubuntu-24.04
             elixir: "1.14"
             otp: "25"
           - platform: Ubuntu
