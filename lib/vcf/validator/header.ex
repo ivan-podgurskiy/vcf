@@ -126,7 +126,7 @@ defmodule VCF.Validator.Header do
 
   defp valid_structured_id?("contig", id), do: Common.contig_name?(id)
   defp valid_structured_id?("ALT", id), do: not Regex.match?(~r/[\s,<>]/, id)
-  defp valid_structured_id?("FILTER", id), do: id != "0" and not Regex.match?(~r/[\s;]/, id)
+  defp valid_structured_id?("FILTER", id), do: not Regex.match?(~r/[\s;]/, id)
   defp valid_structured_id?("META", id), do: Regex.match?(@id_pattern, id)
 
   defp append_if(errors, true, entry, scope, definition, reason) do

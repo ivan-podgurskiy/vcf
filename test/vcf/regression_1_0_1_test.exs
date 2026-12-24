@@ -43,7 +43,6 @@ defmodule VCF.Regression101Test do
       for {metadata, id} <- [
             {"##contig=<ID=*chr>\n", "*chr"},
             {"##ALT=<ID=\"DEL,ME\",Description=\"x\">\n", "DEL,ME"},
-            {"##FILTER=<ID=0,Description=\"x\">\n", "0"},
             {"##FILTER=<ID=\"a;b\",Description=\"x\">\n", "a;b"},
             {"##META=<ID=1bad,Type=String>\n", "1bad"},
             {"##FORMAT=<ID=1000G,Number=1,Type=String,Description=\"x\">\n", "1000G"}
@@ -53,7 +52,7 @@ defmodule VCF.Regression101Test do
       end
 
       assert {:error, %Error{field: :chrom, reason: :invalid_contig_name}} =
-               VCF.parse(vcf("4.3", "", "chr(1)\t10\t.\tA\tC\t.\t.\t.\n"))
+               VCF.parse(vcf("4.3", "", "chr 1\t10\t.\tA\tC\t.\t.\t.\n"))
 
       assert {:error, %Error{field: :alt, reason: :invalid_allele}} =
                VCF.parse(vcf("4.3", "", "chr1\t10\t.\tA\t<a,b>\t.\t.\t.\n"))
@@ -104,7 +103,7 @@ defmodule VCF.Regression101Test do
     assert [{"ID", "q"}, {"Description", "\xFF\"\xFE"}] =
              VCF.Header.definition(document.header, :filter, "q").value
 
-    assert {:error, %Error{field: :chrom, reason: :invalid_contig_name}} =
+    assert {:ok, %{records: [%{chrom: "chr\xFF"}]}} =
              VCF.parse(vcf("4.3", "", "chr\xFF\t10\t.\tA\tC\t.\t.\t.\n"))
   end
 

@@ -13,9 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SAM reference-name grammar (`1`, `HLA-A*01:01:01:01`), `##ALT` IDs may
   contain colons (`DEL:ME`), `##FILTER` IDs may start with a digit, and the
   legacy INFO key `1000G` is accepted.
-- CHROM in VCF 4.3–4.5 uses the same contig grammar, so names containing `:`
-  or `;` parse. Names with characters outside that grammar, such as `(` or
-  `,`, are now rejected.
+- CHROM in VCF 4.3–4.5 also accepts the same contig grammar, so names
+  containing `:` or `;` parse. Every name 1.0.0 accepted is still accepted.
 - Symbolic alternate alleles accept any ID without whitespace, commas, or
   angle brackets, for example `<HLA-A>`.
 - POS `0` is accepted as a telomeric position.
@@ -25,8 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after the first member. Bytes after the last member are now a
   `:compression_error` instead of being ignored.
 - Invalid UTF-8 in a structured header line returns a result instead of
-  raising `FunctionClauseError`, and in CHROM returns `:invalid_contig_name`
-  instead of raising `ArgumentError`.
+  raising `FunctionClauseError`, and in CHROM no longer raises
+  `ArgumentError`.
 - Path writes go to a temporary sibling file that is renamed into place on
   success. A failed write no longer truncates or deletes an existing
   destination, a raising record enumerable no longer leaves a partial file,
