@@ -23,15 +23,20 @@ defmodule VCF.Parser.Value do
     end
   end
 
-  def parse("NaN", :float), do: {:ok, :nan}
-  def parse("Inf", :float), do: {:ok, :positive_infinity}
-  def parse("+Inf", :float), do: {:ok, :positive_infinity}
-  def parse("-Inf", :float), do: {:ok, :negative_infinity}
-
   def parse(value, :float) do
-    case Float.parse(value) do
-      {float, ""} -> {:ok, float}
-      _failure -> error(value, :expected_float)
+    # VCF 4.3+ spells the special values case-insensitively with an optional sign.
+    case String.downcase(value) do
+      special when special in ["nan", "+nan", "-nan"] ->
+        {:ok, :nan}
+
+      special when special in ["inf", "+inf", "infinity", "+infinity"] ->
+        {:ok, :positive_infinity}
+
+      special when special in ["-inf", "-infinity"] ->
+        {:ok, :negative_infinity}
+
+      _finite ->
+        parse_finite_float(value)
     end
   end
 
@@ -60,6 +65,14 @@ defmodule VCF.Parser.Value do
     |> case do
       {:ok, values} -> {:ok, Enum.reverse(values)}
       error -> error
+    end
+  end
+
+  defp parse_finite_float(value) do
+    # Float.parse/1 requires an integer part, but VCF allows ".5" and "-.5".
+    case value |> String.replace(~r/\A([-+]?)\./, "\\g{1}0.") |> Float.parse() do
+      {float, ""} -> {:ok, float}
+      _failure -> error(value, :expected_float)
     end
   end
 

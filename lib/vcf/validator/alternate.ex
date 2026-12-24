@@ -4,7 +4,7 @@ defmodule VCF.Validator.Alternate do
   alias VCF.Error
 
   @ordinary ~r{^[ACGTNacgtn]+$}
-  @symbolic ~r{^<[A-Za-z0-9_.:*]+>$}
+  @symbolic ~r{\A<[^\s,<>]+>\z}
   @breakend_local ~r{^[ACGTNacgtn.]+$}
 
   @spec validate(String.t(), keyword()) :: :ok | {:error, Error.t()}

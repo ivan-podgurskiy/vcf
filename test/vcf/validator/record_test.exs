@@ -21,7 +21,7 @@ defmodule VCF.Validator.RecordTest do
 
     record = %Record{
       chrom: "chr1",
-      pos: 0,
+      pos: -1,
       ref: "A",
       alt: ["C", "G"],
       info: [
@@ -97,7 +97,7 @@ defmodule VCF.Validator.RecordTest do
     metadata = [definition("INFO", "BIG", 1, :integer)]
 
     record = %Record{
-      chrom: "chr1:part",
+      chrom: "chr1,part",
       pos: 1,
       ref: "A",
       alt: ["C"],
@@ -114,7 +114,7 @@ defmodule VCF.Validator.RecordTest do
 
   test "accumulates header and record errors in document order" do
     header = header(5, [], [])
-    first = %Record{chrom: "", pos: 0, ref: "A", line: 8}
+    first = %Record{chrom: "", pos: -1, ref: "A", line: 8}
     second = %Record{chrom: "chr1", pos: -1, ref: "", line: 9}
 
     errors = Validator.validate(header, [first, second])

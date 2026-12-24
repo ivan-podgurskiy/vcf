@@ -83,7 +83,7 @@ defmodule VCF.StreamTest do
   end
 
   test "strict records stop on validation errors while permissive records retain warnings" do
-    source = @header ++ ["chr1\t0\t.\tA\tC\t.\tPASS\t.\n"]
+    source = @header ++ ["chr1\t-1\t.\tA\tC\t.\tPASS\t.\n"]
 
     assert {:ok, strict} = VCFStream.open(source)
     assert [{:error, %VCF.Error{reason: :must_be_positive}}] = Enum.to_list(strict)

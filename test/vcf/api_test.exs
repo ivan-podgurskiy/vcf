@@ -49,7 +49,7 @@ defmodule VCF.APITest do
 
   test "validate accumulates programmatically constructed document errors" do
     {:ok, %Document{} = document} = VCF.parse(@valid)
-    invalid = %{List.first(document.records) | pos: 0, ref: ""}
+    invalid = %{List.first(document.records) | pos: -1, ref: ""}
 
     assert {:error,
             [

@@ -20,6 +20,12 @@ defmodule VCF.Spec.Common do
     Alternate.validate(allele) == :ok
   end
 
+  # VCF 4.3+ adopts the SAM reference-name grammar, which permits ':' and ';'.
+  @contig_name ~r{\A[0-9A-Za-z!#$%&+./:;?@^_|~-][0-9A-Za-z!#$%&*+./:;=?@^_|~-]*\z}
+
+  @spec contig_name?(String.t()) :: boolean()
+  def contig_name?(name), do: Regex.match?(@contig_name, name)
+
   @spec partial_phasing?(VCF.Genotype.t()) :: boolean()
   def partial_phasing?(%VCF.Genotype{phasing: []}), do: false
 

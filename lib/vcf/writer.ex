@@ -8,6 +8,7 @@ defmodule VCF.Writer do
   alias VCF.Genotype
   alias VCF.Header
   alias VCF.Metadata
+  alias VCF.Parser.Metadata, as: MetadataParser
   alias VCF.Record
   alias VCF.Sample
   alias VCF.Stream, as: VCFStream
@@ -63,15 +64,19 @@ defmodule VCF.Writer do
     with :ok <- validate_header_for_write(header, options),
          {:ok, sink} <- open_sink(destination, options) do
       result =
-        with :ok <- sink_write(sink, encode_header(header)),
-             :ok <- write_record_enumerable(sink, header, records, options),
-             :ok <- finish_sink(sink) do
-          :ok
+        try do
+          with :ok <- sink_write(sink, encode_header(header)),
+               :ok <- write_record_enumerable(sink, header, records, options) do
+            finish_sink(sink)
+          end
+        catch
+          kind, reason ->
+            abort_sink(sink)
+            :erlang.raise(kind, reason, __STACKTRACE__)
         end
 
       if result == :ok do
-        close_owned_device(sink)
-        :ok
+        commit_sink(sink)
       else
         abort_sink(sink)
         result
@@ -160,8 +165,14 @@ defmodule VCF.Writer do
     ["##", key, "=<", encode_attributes(attributes), ">\n"]
   end
 
-  defp encode_metadata(%Metadata{raw: raw, value: value}) when is_binary(raw) and is_list(value),
-    do: [raw, "\n"]
+  defp encode_metadata(%Metadata{key: key, raw: raw, value: value})
+       when is_binary(raw) and is_list(value) do
+    # raw keeps the source quoting, but only while it still describes the current value.
+    case MetadataParser.parse(raw, 1, :permissive) do
+      {:ok, %Metadata{key: ^key, value: ^value}, _warnings} -> [raw, "\n"]
+      _edited -> ["##", key, "=<", encode_attributes(value), ">\n"]
+    end
+  end
 
   defp encode_metadata(%Metadata{key: key, value: attributes}) when is_list(attributes),
     do: ["##", key, "=<", encode_attributes(attributes), ">\n"]
@@ -372,27 +383,32 @@ defmodule VCF.Writer do
     compression = Keyword.get(options, :compression, compression_from_destination(destination))
 
     with true <- compression in [:none, :gzip] || invalid_compression(compression),
-         {:ok, device, owned?} <- open_destination(destination),
+         {:ok, device, temporary} <- open_destination(destination),
          {:ok, z} <- open_compressor(compression) do
       {:ok,
        %{
          compression: compression,
          destination: destination,
          device: device,
-         owned?: owned?,
+         owned?: temporary != nil,
+         temporary: temporary,
          z: z
        }}
     end
   end
 
+  # Paths are written to a sibling temporary file and renamed into place only
+  # after a complete write, so a failure never truncates or removes the destination.
   defp open_destination(path) when is_binary(path) do
-    case File.open(path, [:write, :binary]) do
-      {:ok, device} -> {:ok, device, true}
+    temporary = "#{path}.#{System.pid()}-#{System.unique_integer([:positive])}.tmp"
+
+    case File.open(temporary, [:write, :binary, :exclusive]) do
+      {:ok, device} -> {:ok, device, temporary}
       {:error, reason} -> {:error, %Error{kind: :write_error, value: path, reason: reason}}
     end
   end
 
-  defp open_destination(device), do: {:ok, device, false}
+  defp open_destination(device), do: {:ok, device, nil}
 
   defp open_compressor(:none), do: {:ok, nil}
 
@@ -451,10 +467,25 @@ defmodule VCF.Writer do
     remove_failed_path(sink)
   end
 
+  defp commit_sink(%{owned?: false}), do: :ok
+
+  defp commit_sink(%{temporary: temporary, destination: path} = sink) do
+    close_owned_device(sink)
+
+    case File.rename(temporary, path) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        File.rm(temporary)
+        {:error, %Error{kind: :write_error, value: path, reason: reason}}
+    end
+  end
+
   defp close_owned_device(%{owned?: true, device: device}), do: File.close(device)
   defp close_owned_device(%{owned?: false}), do: :ok
 
-  defp remove_failed_path(%{owned?: true, destination: path}), do: File.rm(path)
+  defp remove_failed_path(%{owned?: true, temporary: temporary}), do: File.rm(temporary)
   defp remove_failed_path(%{owned?: false}), do: :ok
 
   defp compression_from_destination(path) when is_binary(path) do

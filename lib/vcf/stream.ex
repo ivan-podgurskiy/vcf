@@ -29,11 +29,20 @@ defmodule VCF.Stream do
 
     with true <- mode in [:strict, :permissive] || invalid_mode(mode),
          {:ok, source} <- Source.open(input, options),
-         {:ok, header, continuation, header_line_count} <- read_header(source, mode),
-         {:ok, header} <- validate_header(header, mode) do
-      tagged_records = record_enumerable(source, continuation, header_line_count, header, mode)
-      records = if bang?, do: raising_records(tagged_records), else: tagged_records
-      {:ok, %__MODULE__{header: header, records: records, mode: mode, bang?: bang?}}
+         {:ok, header, continuation, header_line_count} <- read_header(source, mode) do
+      case validate_header(header, mode) do
+        {:ok, header} ->
+          tagged_records =
+            record_enumerable(source, continuation, header_line_count, header, mode)
+
+          records = if bang?, do: raising_records(tagged_records), else: tagged_records
+          {:ok, %__MODULE__{header: header, records: records, mode: mode, bang?: bang?}}
+
+        {:error, error} ->
+          # A reusable source was already released after its header was read.
+          source.reusable? || continuation.({:halt, nil})
+          {:error, error}
+      end
     end
   end
 
@@ -86,7 +95,9 @@ defmodule VCF.Stream do
 
         {:ok, header, continuation, line_number}
       else
-        {:error, error} -> {:error, error}
+        {:error, error} ->
+          continuation.({:halt, nil})
+          {:error, error}
       end
     else
       collect_header(continuation.({:cont, nil}), next_lines, line_number + 1, source, mode)

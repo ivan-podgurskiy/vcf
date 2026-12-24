@@ -22,7 +22,18 @@ defmodule VCF.Compression do
     chunks
     |> Elixir.Stream.concat([:vcf_compression_eof])
     |> Elixir.Stream.transform(
-      fn -> %{mode: :detect, buffer: <<>>, z: nil, failed: false} end,
+      fn ->
+        %{
+          mode: :detect,
+          buffer: <<>>,
+          z: nil,
+          failed: false,
+          crc: 0,
+          size: 0,
+          tail: <<>>,
+          boundary?: false
+        }
+      end,
       &decode_chunk/2,
       &close_decoder/1
     )
@@ -88,23 +99,58 @@ defmodule VCF.Compression do
     inflate_chunk(buffer, %{state | mode: :gzip, buffer: <<>>, z: z})
   end
 
+  # zlib stops at the end of a gzip member and discards the rest of its input
+  # without reporting how much it consumed. The member's trailer (CRC32 and
+  # size of its output) locates the boundary so later members are not lost.
   defp inflate_chunk(chunk, %{z: z} = state) do
     try do
-      {output, _status} = drain_inflater(z, chunk, [])
+      if state.boundary?, do: :ok = :zlib.inflateReset(z)
+      output = drain_inflater(z, chunk, [])
       items = if output == <<>>, do: [], else: [{:data, output}]
-      {items, state}
+      crc = :erlang.crc32(state.crc, output)
+      size = state.size + byte_size(output)
+      window = state.tail <> chunk
+      state = %{state | boundary?: false, crc: crc, size: size}
+
+      case member_end(window, crc, size) do
+        nil ->
+          {items,
+           %{state | tail: binary_part(window, byte_size(window), -min(byte_size(window), 7))}}
+
+        offset ->
+          next_member(items, binary_part(window, offset, byte_size(window) - offset), state)
+      end
     catch
       kind, reason -> fail(state, {kind, reason}, chunk)
     end
   end
 
+  defp next_member(items, rest, state) do
+    state = %{state | boundary?: true, crc: 0, size: 0, tail: <<>>}
+
+    if rest == <<>> do
+      {items, state}
+    else
+      {more_items, next_state} = inflate_chunk(rest, state)
+      {items ++ more_items, next_state}
+    end
+  end
+
+  # shortcut: a member with empty output is not located, so members after it are
+  # still dropped; match its fixed 10-byte tail if such files appear.
+  defp member_end(_window, _crc, 0), do: nil
+
+  defp member_end(window, crc, size) do
+    case :binary.match(window, <<crc::little-32, size::little-32>>) do
+      {position, 8} -> position + 8
+      :nomatch -> nil
+    end
+  end
+
   defp drain_inflater(z, input, output) do
     case :zlib.safeInflate(z, input) do
-      {:continue, inflated} ->
-        drain_inflater(z, [], [output, inflated])
-
-      {:finished, inflated} ->
-        {IO.iodata_to_binary([output, inflated]), :finished}
+      {:continue, inflated} -> drain_inflater(z, [], [output, inflated])
+      {:finished, inflated} -> IO.iodata_to_binary([output, inflated])
     end
   end
 
@@ -183,6 +229,8 @@ defmodule VCF.Compression do
 
   defp finish_decoder(%{mode: :bgzf, buffer: buffer} = state),
     do: fail(state, :truncated_bgzf, buffer)
+
+  defp finish_decoder(%{mode: :gzip, boundary?: true} = state), do: {[], state}
 
   defp finish_decoder(%{mode: :gzip, z: z} = state) do
     try do

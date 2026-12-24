@@ -18,9 +18,23 @@ defmodule VCF.Source do
 
   @doc "Opens a path, caller-owned I/O device, or generic binary enumerable."
   @spec open(term(), keyword()) :: {:ok, t()} | {:error, Error.t()}
-  def open(source, options \\ [])
+  def open(source, options \\ []) do
+    case Keyword.get(options, :chunk_bytes, 65_536) do
+      chunk_bytes when is_integer(chunk_bytes) and chunk_bytes > 0 ->
+        open_source(source, options)
 
-  def open(path, options) when is_binary(path) do
+      invalid ->
+        {:error,
+         %Error{
+           kind: :invalid_option,
+           key: "chunk_bytes",
+           value: invalid,
+           reason: :expected_positive_integer
+         }}
+    end
+  end
+
+  defp open_source(path, options) when is_binary(path) do
     case File.stat(path) do
       {:ok, %{type: :regular}} -> {:ok, new(:path, path, options, true)}
       {:ok, _other} -> source_error(path, :not_a_regular_file)
@@ -28,11 +42,12 @@ defmodule VCF.Source do
     end
   end
 
-  def open(device, options) when is_pid(device) or is_atom(device) do
+  defp open_source(device, options)
+       when is_pid(device) or (is_atom(device) and device not in [nil, true, false]) do
     {:ok, new(:device, device, options, false)}
   end
 
-  def open(enumerable, options) do
+  defp open_source(enumerable, options) do
     if Enumerable.impl_for(enumerable) do
       {:ok, new(:enumerable, enumerable, options, false)}
     else

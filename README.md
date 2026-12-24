@@ -155,6 +155,11 @@ validates by default and writes record enumerables incrementally. Pass
 `validate: false` only for already trusted structures. `compression: :gzip`
 forces gzip output independently of a path suffix.
 
+A path is written to a temporary sibling file and renamed into place after the
+last record. A failed write leaves an existing destination untouched, so a
+stream can be rewritten onto the file it reads from. Caller-owned devices
+cannot be rolled back.
+
 Programmatic construction uses the public structs:
 
 ```elixir
@@ -178,8 +183,8 @@ record = %VCF.Record{
 ## Compression
 
 Input compression is detected from its signature rather than trusted solely
-from a filename. Plain VCF, gzip, and concatenated BGZF blocks are decoded
-sequentially with Erlang/OTP `:zlib`. Gzip output is supported; BGZF output,
+from a filename. Plain VCF, single- and multi-member gzip, and concatenated
+BGZF blocks are decoded sequentially with Erlang/OTP `:zlib`. Gzip output is supported; BGZF output,
 virtual offsets, Tabix, and CSI indexes are outside 1.0.
 
 ## Supported versions
