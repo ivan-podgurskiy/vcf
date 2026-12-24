@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.2] - 2026-12-24
+
+### Fixed
+
+- Encoding and writing reject text that would add a column or a line, such as a
+  newline in a record ID or a tab in a sample name, with `:encoding_error`,
+  also with `validate: false`. Earlier versions wrote the extra data.
+- VCF 4.1 and 4.2 output rejects `;`, tabs, and newlines in INFO strings, and
+  `:`, tabs, and newlines in FORMAT strings. Those versions cannot
+  percent-encode them.
+- Malformed headers and records return `:encoding_error` instead of raising.
+- A file that cannot be opened or a failing device returns `:source_error`
+  instead of raising `File.Error` or `IO.StreamError`.
+
 ## [1.0.1] - 2026-12-24
 
 ### Fixed
@@ -52,5 +66,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stable metadata, INFO, FORMAT, sample, record, and alternate-allele ordering.
 - Property, version-fixture, robustness, and million-record streaming coverage.
 
+[1.0.2]: https://github.com/ivan-podgurskiy/vcf/releases/tag/v1.0.2
 [1.0.1]: https://github.com/ivan-podgurskiy/vcf/releases/tag/v1.0.1
 [1.0.0]: https://github.com/ivan-podgurskiy/vcf/releases/tag/v1.0.0
